@@ -243,6 +243,19 @@ export default function App() {
       badge: 'new'
     },
     {
+      id: 'ccdv-p',
+      name: 'Claude Certified Developer — Professional',
+      code: 'CCDV-P',
+      description: 'Chinh phục chứng chỉ cấp cao Claude Certified Developer (Professional). Thiết kế hệ thống agentic nâng cao, tích hợp production, observability, evals chất lượng cao, tối ưu chi phí & độ trễ, và bảo mật runtime guardrails.',
+      difficulty: 'Nâng cao',
+      estimatedHours: '15-20 Giờ',
+      colorClass: 'bg-gradient-to-br from-indigo-700 via-purple-800 to-slate-950 text-white',
+      iconName: 'Cpu',
+      isVIP: false,
+      isDisabled: false,
+      badge: 'new'
+    },
+    {
       id: 'ccar-p',
       name: 'Claude Certified Architect — Professional',
       code: 'CCAR-P',
@@ -2015,7 +2028,7 @@ export default function App() {
       const isAzure = certificate.code.startsWith('AZ-') && certificate.code !== 'AZ-500';
       if (!isAzure) return false;
     } else if (homeCategoryFilter === 'ai') {
-      const isAI = certificate.code.startsWith('AI-') || certificate.code.startsWith('AB-') || certificate.code === 'CCA-F' || certificate.code === 'GH-300';
+      const isAI = certificate.code.startsWith('AI-') || certificate.code.startsWith('AB-') || certificate.code.startsWith('CC') || certificate.code === 'GH-300';
       if (!isAI) return false;
     } else if (homeCategoryFilter === 'data') {
       const isData = certificate.code.startsWith('DP-') || certificate.code.startsWith('PL-');
@@ -2038,7 +2051,7 @@ export default function App() {
   const certCounts = {
     all: certificates.filter(c => !c.isDisabled).length,
     azure: certificates.filter(c => !c.isDisabled && c.code.startsWith('AZ-') && c.code !== 'AZ-500').length,
-    ai: certificates.filter(c => !c.isDisabled && (c.code.startsWith('AI-') || c.code.startsWith('AB-') || c.code === 'CCA-F' || c.code === 'GH-300')).length,
+    ai: certificates.filter(c => !c.isDisabled && (c.code.startsWith('AI-') || c.code.startsWith('AB-') || c.code.startsWith('CC') || c.code === 'GH-300')).length,
     data: certificates.filter(c => !c.isDisabled && (c.code.startsWith('DP-') || c.code.startsWith('PL-'))).length,
     security: certificates.filter(c => !c.isDisabled && (c.code.startsWith('SC-') || c.code === 'AZ-500' || c.code.startsWith('ISTQB'))).length,
   };
