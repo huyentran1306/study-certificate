@@ -265,7 +265,7 @@ export default function App() {
       colorClass: 'bg-gradient-to-br from-orange-700 via-red-800 to-slate-950 text-white',
       iconName: 'ShieldCheck',
       isVIP: false,
-      isDisabled: true,
+      isDisabled: false,
       badge: 'new'
     },
     {
@@ -898,8 +898,13 @@ export default function App() {
     }
     loadVipKeysFromDb();
 
-    // 0. Load VIP, Disabled & Badge status overrides from localStorage and DB
-    async function loadCertStatuses() {
+    // 0 & 1. Load shared custom catalog + VIP/Disabled/Badge overrides in a single
+    // coordinated pass so status overrides are never overwritten by a catalog race.
+    async function loadSharedCertificateCatalogAndStatuses() {
+      const defaultIds = BUILTIN_CERT_IDS;
+      const defaultCertificates = certificates.filter(cert => defaultIds.includes(cert.id));
+      const defaultCodes = new Set(defaultCertificates.map(cert => cert.code.trim().toUpperCase()));
+
       let vipOverrides: Record<string, boolean> = {};
       let disabledOverrides: Record<string, boolean> = {};
       let badgeOverrides: Record<string, CertBadgeType> = {};
@@ -914,66 +919,6 @@ export default function App() {
         const storedBadge = localStorage.getItem('cert_badge_overrides');
         if (storedBadge) badgeOverrides = JSON.parse(storedBadge);
       } catch {}
-
-      const [dbVipStatuses, dbDisabledStatuses, dbBadgeStatuses] = await Promise.all([
-        fetchCertVipStatusesFromDb(),
-        fetchCertDisabledStatusesFromDb(),
-        fetchCertBadgeStatusesFromDb()
-      ]);
-
-      if (dbVipStatuses && Object.keys(dbVipStatuses).length > 0) {
-        vipOverrides = { ...vipOverrides, ...dbVipStatuses };
-      }
-      if (dbDisabledStatuses && Object.keys(dbDisabledStatuses).length > 0) {
-        disabledOverrides = { ...disabledOverrides, ...dbDisabledStatuses };
-      }
-      if (dbBadgeStatuses && Object.keys(dbBadgeStatuses).length > 0) {
-        badgeOverrides = { ...badgeOverrides, ...dbBadgeStatuses };
-      }
-
-      setCertificates(prev => prev.map(c => {
-        let updated = { ...c };
-        if (vipOverrides[c.id] !== undefined) {
-          updated.isVIP = vipOverrides[c.id];
-        }
-        if (disabledOverrides[c.id] !== undefined) {
-          updated.isDisabled = disabledOverrides[c.id];
-        }
-        if (badgeOverrides[c.id] !== undefined) {
-          updated.badge = badgeOverrides[c.id];
-        }
-        return updated;
-      }));
-    }
-    loadCertStatuses();
-
-    // Fetch real-time question counts from Supabase for all certificates
-    async function loadQuestionCounts() {
-      try {
-        const counts = await fetchQuestionCountsByCertFromDb();
-        if (counts && Object.keys(counts).length > 0) {
-          setDbQuestionCounts(prev => {
-            const next = { ...prev };
-            Object.entries(counts).forEach(([certId, count]) => {
-              const builtin = BUILTIN_QUESTION_COUNTS[certId] || 0;
-              next[certId] = Math.max(count, builtin, prev[certId] || 0);
-            });
-            localStorage.setItem('study_cert_question_counts', JSON.stringify(next));
-            return next;
-          });
-        }
-      } catch (err) {
-        console.warn('Could not load question counts from DB:', err);
-      }
-    }
-    loadQuestionCounts();
-
-    // 1. Load the shared custom-certificate catalog from Supabase.
-    // Legacy local certificates are migrated once, then local metadata is removed.
-    async function loadSharedCertificateCatalog() {
-      const defaultIds = BUILTIN_CERT_IDS;
-      const defaultCertificates = certificates.filter(cert => defaultIds.includes(cert.id));
-      const defaultCodes = new Set(defaultCertificates.map(cert => cert.code.trim().toUpperCase()));
 
       const legacyRaw = localStorage.getItem('study_certs_custom');
       if (legacyRaw) {
@@ -1007,9 +952,25 @@ export default function App() {
         }
       }
 
-      const dbCustomCertificates = await fetchCustomCertificatesFromDb();
+      const [dbCustomCertificates, dbVipStatuses, dbDisabledStatuses, dbBadgeStatuses] = await Promise.all([
+        fetchCustomCertificatesFromDb(),
+        fetchCertVipStatusesFromDb(),
+        fetchCertDisabledStatusesFromDb(),
+        fetchCertBadgeStatusesFromDb()
+      ]);
+
       if (dbCustomCertificates === null) {
         showAppToast('Chưa thể tải chứng chỉ dùng chung. Hãy chạy migration custom_certificates trên Supabase.', 'error');
+      }
+
+      if (dbVipStatuses && Object.keys(dbVipStatuses).length > 0) {
+        vipOverrides = { ...vipOverrides, ...dbVipStatuses };
+      }
+      if (dbDisabledStatuses && Object.keys(dbDisabledStatuses).length > 0) {
+        disabledOverrides = { ...disabledOverrides, ...dbDisabledStatuses };
+      }
+      if (dbBadgeStatuses && Object.keys(dbBadgeStatuses).length > 0) {
+        badgeOverrides = { ...badgeOverrides, ...dbBadgeStatuses };
       }
 
       const seenCodes = new Set(defaultCodes);
@@ -1020,18 +981,12 @@ export default function App() {
         return true;
       });
 
-      let storedBadgeOverrides: Record<string, CertBadgeType> = {};
-      try {
-        const storedBadge = localStorage.getItem('cert_badge_overrides');
-        if (storedBadge) storedBadgeOverrides = JSON.parse(storedBadge);
-      } catch {}
-
-      const mergedCertificates = [...sharedCustomCertificates, ...defaultCertificates].map(c => {
-        if (storedBadgeOverrides[c.id]) {
-          return { ...c, badge: storedBadgeOverrides[c.id] };
-        }
-        return c;
-      });
+      const mergedCertificates = [...sharedCustomCertificates, ...defaultCertificates].map(c => ({
+        ...c,
+        ...(vipOverrides[c.id] !== undefined ? { isVIP: vipOverrides[c.id] } : {}),
+        ...(disabledOverrides[c.id] !== undefined ? { isDisabled: disabledOverrides[c.id] } : {}),
+        ...(badgeOverrides[c.id] !== undefined ? { badge: badgeOverrides[c.id] } : {}),
+      }));
 
       setCertificates(mergedCertificates);
 
@@ -1055,7 +1010,28 @@ export default function App() {
         : '';
       loadCertData(lastActiveCert, initialIdentity);
     }
-    loadSharedCertificateCatalog();
+
+    // Fetch real-time question counts from Supabase for all certificates
+    async function loadQuestionCounts() {
+      try {
+        const counts = await fetchQuestionCountsByCertFromDb();
+        if (counts && Object.keys(counts).length > 0) {
+          setDbQuestionCounts(prev => {
+            const next = { ...prev };
+            Object.entries(counts).forEach(([certId, count]) => {
+              const builtin = BUILTIN_QUESTION_COUNTS[certId] || 0;
+              next[certId] = Math.max(count, builtin, prev[certId] || 0);
+            });
+            localStorage.setItem('study_cert_question_counts', JSON.stringify(next));
+            return next;
+          });
+        }
+      } catch (err) {
+        console.warn('Could not load question counts from DB:', err);
+      }
+    }
+    loadQuestionCounts();
+    loadSharedCertificateCatalogAndStatuses();
   }, []);
 
   useEffect(() => {
@@ -1233,72 +1209,79 @@ export default function App() {
     showAppToast(`Đã cập nhật hạn sử dụng (${formatDateVN(newExpiryDate)}) cho Key "${keyToUpdate}"!`, 'success');
   };
 
-  const handleToggleCertVip = (certId: string) => {
+  const persistCertSetting = async <T extends boolean | CertBadgeType>(
+    certId: string,
+    storageKey: string,
+    applyUpdate: (cert: Certificate) => Certificate,
+    extractOverride: (cert: Certificate) => T,
+    saveToDb: (cert: Certificate) => Promise<boolean>,
+    successMessage: (cert: Certificate) => string,
+    successType: 'info' | 'success' = 'info'
+  ) => {
+    const targetCert = certificates.find(c => c.id === certId);
+    if (!targetCert) return;
+
+    const updatedTarget = applyUpdate(targetCert);
     setCertificates(prev => {
-      const updated = prev.map(c => {
-        if (c.id === certId) {
-          const nextVip = !c.isVIP;
-          showAppToast(`Đã ${nextVip ? 'bật chế độ Yêu Cầu Key VIP 🔐' : 'tắt chế độ VIP (Mở tự do) 🔓'} cho ${c.code}!`, 'info');
-          saveCertVipStatusToDb(certId, nextVip);
-          const nextCertificate = { ...c, isVIP: nextVip };
-          if (c.id.startsWith('custom_')) saveCustomCertificateToDb(nextCertificate);
-          return nextCertificate;
-        }
-        return c;
+      const updatedList = prev.map(c => (c.id === certId ? updatedTarget : c));
+      const overrides: Record<string, T> = {};
+      updatedList.forEach(c => {
+        overrides[c.id] = extractOverride(c);
       });
-      const overrides: Record<string, boolean> = {};
-      updated.forEach(c => {
-        overrides[c.id] = !!c.isVIP;
-      });
-      localStorage.setItem('cert_vip_overrides', JSON.stringify(overrides));
-      return updated;
+      localStorage.setItem(storageKey, JSON.stringify(overrides));
+      return updatedList;
     });
+
+    const savedStatus = await saveToDb(updatedTarget);
+    const savedCustom = updatedTarget.id.startsWith('custom_')
+      ? await saveCustomCertificateToDb(updatedTarget)
+      : true;
+
+    if (savedStatus && savedCustom) {
+      showAppToast(successMessage(updatedTarget), successType);
+    } else {
+      showAppToast(
+        `Đã lưu tạm cho ${updatedTarget.code} trên trình duyệt này, nhưng KHÔNG đồng bộ được lên Supabase (cần đăng nhập tài khoản Admin).`,
+        'error'
+      );
+    }
   };
 
-  const handleToggleCertDisabled = (certId: string) => {
-    setCertificates(prev => {
-      const updated = prev.map(c => {
-        if (c.id === certId) {
-          const nextDisabled = !c.isDisabled;
-          showAppToast(`Đã ${nextDisabled ? 'vô hiệu hóa (ẩn) 🚫' : 'kích hoạt lại (hiển thị) 👁️'} chứng chỉ ${c.code}!`, 'info');
-          saveCertDisabledStatusToDb(certId, nextDisabled);
-          const nextCertificate = { ...c, isDisabled: nextDisabled };
-          if (c.id.startsWith('custom_')) saveCustomCertificateToDb(nextCertificate);
-          return nextCertificate;
-        }
-        return c;
-      });
-      const overrides: Record<string, boolean> = {};
-      updated.forEach(c => {
-        overrides[c.id] = !!c.isDisabled;
-      });
-      localStorage.setItem('cert_disabled_overrides', JSON.stringify(overrides));
-
-      return updated;
-    });
+  const handleToggleCertVip = async (certId: string) => {
+    await persistCertSetting(
+      certId,
+      'cert_vip_overrides',
+      c => ({ ...c, isVIP: !c.isVIP }),
+      c => !!c.isVIP,
+      c => saveCertVipStatusToDb(certId, !!c.isVIP),
+      c => `Đã ${c.isVIP ? 'bật chế độ Yêu Cầu Key VIP 🔐' : 'tắt chế độ VIP (Mở tự do) 🔓'} cho ${c.code}!`,
+      'info'
+    );
   };
 
-  const handleUpdateCertBadge = (certId: string, badge: CertBadgeType) => {
-    setCertificates(prev => {
-      const updated = prev.map(c => {
-        if (c.id === certId) {
-          const badgeLabel = badge === 'verified' ? 'Đã Xác Thực (Đã Pass) ✅' : badge === 'new' ? 'Mới Ra Mắt (NEW) ✨' : 'Không có cờ (Mặc định)';
-          showAppToast(`Đã đổi cờ chứng chỉ ${c.code} thành "${badgeLabel}"!`, 'success');
-          saveCertBadgeStatusToDb(certId, badge);
-          const nextCertificate = { ...c, badge };
-          if (c.id.startsWith('custom_')) saveCustomCertificateToDb(nextCertificate);
-          return nextCertificate;
-        }
-        return c;
-      });
-      const overrides: Record<string, CertBadgeType> = {};
-      updated.forEach(c => {
-        overrides[c.id] = c.badge || 'none';
-      });
-      localStorage.setItem('cert_badge_overrides', JSON.stringify(overrides));
+  const handleToggleCertDisabled = async (certId: string) => {
+    await persistCertSetting(
+      certId,
+      'cert_disabled_overrides',
+      c => ({ ...c, isDisabled: !c.isDisabled }),
+      c => !!c.isDisabled,
+      c => saveCertDisabledStatusToDb(certId, !!c.isDisabled),
+      c => `Đã ${c.isDisabled ? 'vô hiệu hóa (ẩn) 🚫' : 'kích hoạt lại (hiển thị) 👁️'} chứng chỉ ${c.code}!`,
+      'info'
+    );
+  };
 
-      return updated;
-    });
+  const handleUpdateCertBadge = async (certId: string, badge: CertBadgeType) => {
+    const badgeLabel = badge === 'verified' ? 'Đã Xác Thực (Đã Pass) ✅' : badge === 'new' ? 'Mới Ra Mắt (NEW) ✨' : 'Không có cờ (Mặc định)';
+    await persistCertSetting(
+      certId,
+      'cert_badge_overrides',
+      c => ({ ...c, badge }),
+      c => c.badge || 'none',
+      c => saveCertBadgeStatusToDb(certId, c.badge || 'none'),
+      c => `Đã đổi cờ chứng chỉ ${c.code} thành "${badgeLabel}"!`,
+      'success'
+    );
   };
 
   const handleToggleUnlockCert = (certId: string) => {
